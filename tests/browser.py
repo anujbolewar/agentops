@@ -27,6 +27,9 @@ with sync_playwright() as pw:
     )
     page.click("#create button")
     page.wait_for_selector('#detail small:text("Advice")', timeout=120000)
+    if page.locator("#mode").inner_text() == "Model mode":
+        assert "Demo playbook" not in page.locator("#detail").inner_text()
+        assert "Engine" in page.locator("#detail").inner_text()
     print(page.locator("#detail").inner_text())
     page.click("#close")
     page.click("#access")

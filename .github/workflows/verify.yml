@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,15 @@ jobs:
           ruff check .
           ruff format --check .
           node --check web/app.js
-      - run: python -m playwright install --with-deps chromium
+      - name: Use the runner's preinstalled Chrome
+        run: |
+          google-chrome --version
+          echo "CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - run: sh verify.sh
-      - if: failure()
+      - name: Verify real local inference on manual runs
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sh start.sh local
+          python tests/browser.py
+      - if: failure() && hashFiles('.api.env') != ''
         run: docker compose logs --tail 80 api worker
