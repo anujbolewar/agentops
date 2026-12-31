@@ -6,14 +6,20 @@ x-runtime: &runtime
     DATABASE_URL: postgresql://postgres:${DB_PASSWORD:?}@db/postgres
     REDIS_URL: redis://redis:6379
     LEASE_SECONDS: ${LEASE_SECONDS:-15}
-    MODEL: ${MODEL:-rules}
-    MODEL_URL: ${MODEL_URL:-}
-    MODEL_KEY: ${MODEL_KEY:-}
+    RUN_TIMEOUT_SECONDS: ${RUN_TIMEOUT_SECONDS:-90}
+    MODEL: ${MODEL:-qwen2.5-1.5b}
+    MODEL_URL: ${MODEL_URL:-http://inference:8080/v1/chat/completions}
     STEP_DELAY: ${STEP_DELAY:-0}
   depends_on:
     db: {condition: service_healthy}
     redis: {condition: service_healthy}
 services:
+  inference:
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:70418097fb0c345b461a32359a2ac0273e7bf455180037ee4ebc0952dbe220c2
+    profiles: ["local"]
+    restart: unless-stopped
+    volumes: ["./models:/models:ro"]
+    command: ["-m", "/models/qwen.gguf", "--host", "0.0.0.0", "--port", "8080", "-c", "8192", "-np", "2", "-t", "2"]
   db:
     image: postgres:16-alpine
     environment:
@@ -36,7 +42,11 @@ services:
     ports: ["127.0.0.1:8181:8080"]
   worker:
     <<: *runtime
+    env_file:
+      - path: ${MODEL_CREDENTIALS_FILE:-.no-model-credentials}
+        required: false
     command: python worker.py
+    stop_grace_period: 100s
     deploy: {replicas: 2}
   prometheus:
     image: prom/prometheus:v3.5.0

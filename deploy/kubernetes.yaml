@@ -9,6 +9,7 @@ spec:
     metadata:
       labels: {app: agentops-api}
     spec:
+      terminationGracePeriodSeconds: 100
       containers:
         - name: api
           image: agentops:local
@@ -46,7 +47,9 @@ spec:
     metadata:
       labels: {app: agentops-worker}
     spec:
+      terminationGracePeriodSeconds: 100
       containers:
+        # Allow the active attempt to finish when scaling down.
         - name: worker
           image: agentops:local
           command: ["python", "worker.py"]

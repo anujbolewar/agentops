@@ -1,8 +1,10 @@
 # AgentOps
 
-A distributed runtime for a LangGraph incident-triage agent. Submit an incident, kill the worker mid-run, and watch another worker finish from the last saved step. The default graph uses a local playbook. An optional chat model can write the diagnostic advice.
+A distributed runtime for a LangGraph incident-triage agent. Submit an incident, kill the worker mid-run, and watch another worker finish from the last saved step. The default launcher runs Qwen2.5 1.5B Instruct locally through llama.cpp. A fixed playbook is available as an explicit demo fallback.
 
-**Measured locally** · 100 uncached runs at concurrency 10 · 59.87 runs/s on a warm pass · 261.5 ms p95 · 5.93 s to recover a deliberately interrupted run. [Test conditions and limitations](#measurements)
+**Recovery with real inference** · A worker was killed after classification. Its replacement resumed the checkpoint and returned Qwen advice on attempt two. The isolated test took 11.52 seconds including startup. [Test conditions](#measurements)
+
+![Execution console showing measured model runs](docs/overview.png)
 
 ```mermaid
 flowchart LR
@@ -13,16 +15,18 @@ flowchart LR
   W2[LangGraph worker B] <--> P
   W1 --> R
   W2 --> R
+  W1 & W2 --> L[Inference server]
   G[Grafana] --> M[Prometheus] --> A
 ```
 
 ## Run locally
 
-Requires Docker Compose v2 and OpenSSL. The first command generates random local credentials. Keep both env files private.
+Use Docker Compose 2.24 or later, curl, OpenSSL and sha256sum. Allow several GB of free disk and memory. The launcher generates local credentials, downloads the [Qwen GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) model (1.12 GB), verifies its SHA-256 and starts the stack. No provider account is required.
+
+Open the [execution console](http://127.0.0.1:8181) after startup. Select **Connect** and use API_KEY from .api.env. The key stays in browser memory. The console shows the current model configuration’s runs, with worker count across the deployment. Public aggregate routes expose no prompts. Protect the entire application with network access controls. Keep all env files private.
 
 ```bash
-sh setup.sh
-docker compose up -d --build
+sh start.sh
 curl -fsS http://127.0.0.1:8181/ready
 . ./.api.env
 curl -sS http://127.0.0.1:8181/runs \
@@ -37,11 +41,15 @@ Copy the returned ID into the following request. Poll until the status is `succe
 curl -sS -H "X-API-Key: $API_KEY" http://127.0.0.1:8181/runs/REPLACE_WITH_ID
 ```
 
-[API docs](http://127.0.0.1:8181/docs) · [Grafana dashboard](http://127.0.0.1:3000/d/agentops) · [Prometheus](http://127.0.0.1:9090). Grafana uses admin and GRAFANA_PASSWORD from .env. Run `docker compose down` to stop while keeping the PostgreSQL volume.
+[API docs](http://127.0.0.1:8181/docs) · [Grafana dashboard](http://127.0.0.1:3000/d/agentops) · [Prometheus](http://127.0.0.1:9090). Grafana uses admin and GRAFANA_PASSWORD from .env. Run `docker compose --profile local down` to stop while keeping the PostgreSQL volume.
 
-### Model mode
+### Choosing an engine
 
-Set MODEL to a model ID, MODEL_URL to a trusted full OpenAI-compatible chat completions endpoint and MODEL_KEY to its credential in .env. Recreate API and workers together. Model mode sends prompts to the configured provider and can incur charges. The default MODEL=rules is deterministic and offline. Drain old jobs before changing model configuration because workers claim only matching versions.
+- **Local model** — `sh start.sh`. No external inference requests. Check the upstream model terms before redistribution. Weights stay out of Git.
+- **Remote model** — export MODEL and MODEL_URL (a full HTTPS chat completions URL), place MODEL_KEY in .model.env and run `sh start.sh remote`. Only the worker needs that file. Prompts leave the machine in this mode. Provider charges may apply.
+- **Demo fallback** — `sh start.sh demo`. Uses rules without a model. Model outages produce visible failures after bounded retries. There is no silent switch to rules.
+
+Drain pending jobs before changing engine or endpoint. Workers only claim matching graph versions. Use the launcher to re-create services with the intended settings. Keep the model endpoint free of credentials because it forms part of the version stored in PostgreSQL.
 
 ### Delivery guarantees
 
@@ -49,27 +57,28 @@ Set MODEL to a model ID, MODEL_URL to a trusted full OpenAI-compatible chat comp
 - Redis enforces a shared fixed window of 600 submissions per minute by default. Set RPM in .api.env to override. Redis outages reject submissions with 503. Already claimed tasks can still commit results.
 - Each worker claims one due row with `FOR UPDATE SKIP LOCKED`. Faster workers naturally claim more work. PostgreSQL commits the lease before graph execution, so model latency does not hold row locks.
 - Heartbeats renew a 15-second lease. Every checkpoint checks the attempt number and lease deadline. Recovery uses the saved category to skip classification. The advice and terminal status commit together.
-- Execution is **at least once**. A model request may repeat after a crash. Use idempotent external tools. Exceptions retry after 2 and 4 seconds. Three unsuccessful executions exhaust the budget. A fourth claim after three crashes only marks the run failed.
+- Execution is **at least once**. A model request may repeat after a crash. Use idempotent external tools. Exceptions retry after 2 and 4 seconds. Three unsuccessful executions exhaust the budget. A fourth claim after three crashes only marks the run failed. A supervisor exits on a stuck graph after RUN_TIMEOUT_SECONDS (default 90). The container restart policy replaces the process. SIGTERM stops new claims while the active attempt drains.
 - The example supports one tenant and one graph. Before public exposure, add TLS, tenant isolation, data retention and private metrics access. Metrics scan historical rows, so large deployments need rollups. PostgreSQL and Redis are single instances in Compose.
 
-## Reproduce the failure test
+## Reproduce the tests
 
-Use an isolated Compose project. This test issues docker kill against one of its workers. Install Python 3.12 and httpx on the host. Run from the repository root.
+Run these commands in a disposable checkout on a dedicated Compose project. The test script uses demo mode and intentionally kills one worker. It tests lease expiry under a database lock, deadlines, retry exhaustion, quota rejection, simultaneous duplicate submissions and browser interaction at two widths.
 
 ```bash
-sh setup.sh
-STEP_DELAY=2 LEASE_SECONDS=4 docker compose up -d --build api worker
-until curl -fsS http://127.0.0.1:8181/ready; do sleep 1; done
-python tests/exercise.py recover
-docker compose exec -T api python - < tests/fencing.py
-docker compose exec -T api python - < tests/model.py
-docker compose exec -T api python - < tests/quota.py
-docker compose up -d api worker
-until curl -fsS http://127.0.0.1:8181/ready; do sleep 1; done
+python -m pip install httpx playwright
+python -m playwright install chromium
+sh verify.sh
+MODEL=rules docker compose up -d api worker
 python tests/exercise.py 100 10
 ```
 
+For real inference, start the local model instead and run `python tests/browser.py` against that stack. Use an empty database or a fresh prompt to exclude cache hits. Changes to credentials, model or URL must be applied consistently to both API and workers.
+
 ## Measurements
+
+The live 0.2 test used Qwen2.5 1.5B Q4_K_M on two shared CPU cores. One checkout incident took about 18 seconds. A separate worker-loss test used a four-second lease, started a new worker and verified ownership changed before returning generated advice. The sample is too small to estimate tail latency. The Cloud test ran native Python and llama.cpp b5120 with PostgreSQL and Redis in Docker. The pinned Compose inference image is a separate distribution.
+
+### Earlier rules-only baseline (0.1)
 
 Two local Python workers and one Uvicorn process on a shared Cloud machine, with PostgreSQL 16 and Redis 7 in Docker. Each pass used 100 unique prompts, ten client threads, no artificial delay and no model network traffic. Timings include submission, scheduling and polling every 50 ms.
 
@@ -78,11 +87,11 @@ Two local Python workers and one Uvicorn process on a shared Cloud machine, with
 | After startup | 100/100 | 39.23 | 218.6 ms | 451.5 ms | 556.9 ms |
 | Warm | 100/100 | 59.87 | 149.6 ms | 261.5 ms | 293.9 ms |
 
-A separate Docker test killed the owner after classification. With a four-second lease and two-second artificial advice delay, a different worker completed attempt two in 5.93 seconds from kill to client observation. Tests also exercised authentication, conflicting keys, cache reuse, quota rejection, expired writes, retry exhaustion and a mocked model response. These short tests measure runtime overhead. Sustained capacity and live inference latency remain unmeasured.
+A separate Docker test killed the owner after classification. With a four-second lease and two-second artificial advice delay, a different worker completed attempt two in 5.93 seconds from kill to client observation. Tests also exercised authentication, conflicting keys, cache reuse, quota rejection, expired writes, retry exhaustion and a mocked model response. These short tests measure runtime overhead. Sustained capacity remains unmeasured.
 
 ## Kubernetes
 
-[Manifests](deploy/kubernetes.yaml) target a cluster with Metrics Server, KEDA, PostgreSQL and Redis. Build the image and load it into the cluster as agentops:local or replace both image references with the same immutable registry tag. Supply DATABASE_URL and REDIS_URL through a local runtime.env outside the repository. Include optional model settings there. Use a PostgreSQL connection string compatible with KEDA and psycopg.
+[Manifests](deploy/kubernetes.yaml) target a cluster with Metrics Server, KEDA, PostgreSQL and Redis. Build the image and load it into the cluster as agentops:local or replace both image references with the same immutable registry tag. Supply DATABASE_URL, REDIS_URL, MODEL and MODEL_URL through a local runtime.env outside the repository. Point MODEL_URL to a reachable inference service. The manifests do not deploy inference. If needed, inject MODEL_KEY only into the worker through a dedicated Secret. Use a PostgreSQL connection string compatible with KEDA and psycopg.
 
 ```bash
 kubectl create secret generic agentops-runtime --from-env-file=../runtime.env

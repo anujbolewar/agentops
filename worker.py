@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import signal
 import socket
 import threading
 import time
@@ -17,6 +19,7 @@ class State(TypedDict, total=False):
     prompt: str
     category: str
     advice: str
+    engine: str
 
 
 playbook = {
@@ -28,7 +31,13 @@ playbook = {
 
 
 def classify(state):
-    text = state["prompt"].lower()
+    text = (
+        state["prompt"]
+        .lower()
+        .replace("time out", "timeout")
+        .replace("timed out", "timeout")
+        .replace("oomkilled", "memory")
+    )
     category = next((k for k in playbook if k in text), "general")
     return {"category": category}
 
@@ -37,18 +46,21 @@ def advise(state):
     time.sleep(float(os.getenv("STEP_DELAY", "0")))
     hint = playbook[state["category"]]
     if rt.model == "rules":
-        return {"advice": hint}
+        return {"advice": hint, "engine": "rules"}
     response = httpx.post(
         os.environ["MODEL_URL"],
         timeout=45,
-        headers={"Authorization": "Bearer " + os.getenv("MODEL_KEY", "")},
+        headers={"Authorization": "Bearer " + os.environ["MODEL_KEY"]}
+        if os.getenv("MODEL_KEY")
+        else {},
         json={
             "model": rt.model,
-            "max_tokens": 300,
+            "max_tokens": 160,
+            "temperature": 0.1,
             "messages": [
                 {
                     "role": "system",
-                    "content": "Triage this incident. Suggest safe diagnostics. "
+                    "content": "Use plain text. Give two read-only checks in under 70 words total. Do not claim you performed them. Consider this hint: "
                     + hint,
                 },
                 {"role": "user", "content": state["prompt"]},
@@ -59,7 +71,7 @@ def advise(state):
     answer = response.json()["choices"][0]["message"]["content"]
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("Empty answer")
-    return {"advice": answer}
+    return {"advice": answer.strip(), "engine": rt.model}
 
 
 builder = StateGraph(State)
@@ -73,21 +85,24 @@ builder.add_edge("advise", END)
 graph = builder.compile()
 
 
-def heartbeat(name, run, stop):
-    while not stop.is_set():
-        with rt.pool.connection() as db:
+def heartbeat(name, run=None):
+    """Publish worker liveness and renew only a lease we still own."""
+    with rt.pool.connection() as db:
+        db.execute(
+            """INSERT INTO workers VALUES (%s,clock_timestamp())
+               ON CONFLICT(name) DO UPDATE SET seen=excluded.seen""",
+            (name,),
+        )
+        if run is not None:
             db.execute(
-                """INSERT INTO workers VALUES (%s,now())
-               ON CONFLICT(name) DO UPDATE SET seen=now()""",
-                (name,),
+                """WITH locked AS MATERIALIZED (
+                     SELECT id FROM runs WHERE id=%s FOR UPDATE
+                   )
+                   UPDATE runs SET deadline=clock_timestamp()+%s*interval '1 second'
+                   WHERE id=(SELECT id FROM locked) AND status='running'
+                     AND attempts=%s AND deadline>clock_timestamp()""",
+                (run["id"], rt.lease, run["attempts"]),
             )
-            if run:
-                db.execute(
-                    """UPDATE runs SET deadline=now()+%s*interval '1 second'
-                  WHERE id=%s AND status='running' AND attempts=%s AND deadline>now()""",
-                    (rt.lease, run["id"], run["attempts"]),
-                )
-        stop.wait(rt.lease / 3)
 
 
 def execute(run):
@@ -116,22 +131,46 @@ def execute(run):
         )
 
 
-if __name__ == "__main__":
-    rt.start()
-    name = socket.gethostname() + "-" + uuid.uuid4().hex[:8]
-    threading.Thread(
-        target=heartbeat, args=(name, None, threading.Event()), daemon=True
-    ).start()
-    while True:
-        run = rt.claim(name)
-        if not run:
-            time.sleep(0.1)
-            continue
-        stop = threading.Event()
-        thread = threading.Thread(target=heartbeat, args=(name, run, stop))
-        thread.start()
+def supervise(name, run):
+    """One bounded attempt. Process exit lets the orchestrator replace hung code."""
+    finished = threading.Event()
+
+    def attempt():
         try:
             execute(run)
         finally:
-            stop.set()
-            thread.join()
+            finished.set()
+
+    deadline = time.monotonic() + rt.run_timeout
+    threading.Thread(target=attempt, daemon=True).start()
+    while not finished.wait(min(rt.lease / 3, max(0, deadline - time.monotonic()))):
+        if time.monotonic() >= deadline:
+            logging.getLogger(__name__).error(
+                "Execution deadline exceeded for run %s", run["id"]
+            )
+            raise SystemExit(124)
+        heartbeat(name, run)
+
+
+def main():
+    draining = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: draining.set())
+    rt.start()
+    name = socket.gethostname() + "-" + uuid.uuid4().hex[:8]
+    next_beat = 0
+    try:
+        while not draining.is_set():
+            if time.monotonic() >= next_beat:
+                heartbeat(name)
+                next_beat = time.monotonic() + rt.lease / 3
+            run = rt.claim(name)
+            if run is None:
+                draining.wait(0.1)
+            else:
+                supervise(name, run)
+    finally:
+        rt.pool.close()
+
+
+if __name__ == "__main__":
+    main()

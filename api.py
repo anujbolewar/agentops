@@ -6,22 +6,26 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.security import APIKeyHeader
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import CollectorRegistry, Gauge, generate_latest
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
+import console
 import runtime as rt
 
 
 @asynccontextmanager
 async def lifespan(app):
     rt.start()
-    yield
-    rt.pool.close()
+    try:
+        yield
+    finally:
+        rt.pool.close()
 
 
-app = FastAPI(title="AgentOps", version="0.1", lifespan=lifespan)
+app = FastAPI(title="AgentOps", version="0.2", lifespan=lifespan)
 token = os.environ["API_KEY"]
 if len(token) < 16:
     raise ValueError("Set a strong API_KEY")
@@ -30,6 +34,20 @@ if len(token) < 16:
 def auth(key: str = Depends(APIKeyHeader(name="X-API-Key"))):
     if not secrets.compare_digest(key.encode(), token.encode()):
         raise HTTPException(401, "Invalid key")
+
+
+app.get("/", include_in_schema=False)(console.index)
+app.mount("/assets", StaticFiles(directory=console.WEB), name="assets")
+app.get("/summary")(console.summary)
+app.get("/runs", dependencies=[Depends(auth)])(console.recent)
+
+
+@app.middleware("http")
+async def privacy(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 class Task(BaseModel):
@@ -59,7 +77,7 @@ def submit(
             raise HTTPException(429, "Submission limit reached")
         hit = rt.cache.get(rt.cache_key(task.prompt))
     except RedisError:
-        raise HTTPException(503, "Quota service unavailable")
+        raise HTTPException(503, "Quota service unavailable") from None
     with rt.pool.connection() as db:
         row = db.execute(
             """INSERT INTO runs(request_key,prompt,version,status,state,cached,finished)
@@ -90,7 +108,7 @@ def submit(
 def read(run_id: UUID):
     with rt.pool.connection() as db:
         row = db.execute(
-            """SELECT id,status,state,attempts,owner,error,cached,created,finished
+            """SELECT id,prompt,status,state,attempts,owner,error,cached,created,finished
                           FROM runs WHERE id=%s""",
             (run_id,),
         ).fetchone()

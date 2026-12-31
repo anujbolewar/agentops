@@ -15,7 +15,12 @@ pool = ConnectionPool(
 )
 cache = Redis.from_url(os.environ["REDIS_URL"], socket_timeout=2)
 lease = int(os.getenv("LEASE_SECONDS", "15"))
-model = os.getenv("MODEL", "rules")
+run_timeout = int(os.getenv("RUN_TIMEOUT_SECONDS", "90"))
+if lease < 3 or run_timeout < 1:
+    raise ValueError("LEASE_SECONDS must be >= 3 and RUN_TIMEOUT_SECONDS >= 1")
+model = os.environ["MODEL"]
+if model != "rules" and not os.getenv("MODEL_URL"):
+    raise ValueError("MODEL_URL is required for inference")
 version = f"triage-v1:{model}:{os.getenv('MODEL_URL', '')}"
 
 
@@ -38,6 +43,8 @@ def start():
         );
         CREATE INDEX IF NOT EXISTS due ON runs(deadline,created)
           WHERE status IN ('queued','running');
+        CREATE INDEX IF NOT EXISTS runs_recent ON runs(created DESC,id DESC);
+        CREATE INDEX IF NOT EXISTS runs_finished ON runs(finished) WHERE finished IS NOT NULL;
         CREATE TABLE IF NOT EXISTS workers (name text PRIMARY KEY, seen timestamptz)
         """)
 
@@ -65,18 +72,21 @@ def update(run, status, error=None):
     with pool.connection() as db:
         return db.execute(
             """
+        WITH locked AS MATERIALIZED (
+            SELECT id FROM runs WHERE id=%s FOR UPDATE
+        )
         UPDATE runs SET state=%s, status=%s, error=%s,
           deadline=now()+%s*interval '1 second',
           finished=CASE WHEN %s IN ('failed','succeeded') THEN now() END
-        WHERE id=%s AND attempts=%s AND status='running' AND deadline>now()
+        WHERE id=(SELECT id FROM locked) AND attempts=%s AND status='running' AND deadline>clock_timestamp()
         """,
             (
+                run["id"],
                 Jsonb(run["state"]),
                 status,
                 error,
                 delay,
                 status,
-                run["id"],
                 run["attempts"],
             ),
         ).rowcount

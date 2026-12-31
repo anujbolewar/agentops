@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentOps · Execution overview</title>
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script type="module" src="/assets/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <a class="logo" href="/"
+          ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M2 26 14 5h5l-12 21zm9 0 10-17 10 17h-6l-4-7-4 7z" /></svg
+          >AgentOps</a
+        ><span class="divider">/</span><span class="muted">Operations</span>
+        <nav>
+          <a href="/docs">API docs</a><button id="access">Connect</button>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <div>
+          <div class="eyebrow">
+            <span id="live">Connecting</span> <span id="mode"></span>
+          </div>
+          <h1>Execution overview</h1>
+        </div>
+        <button class="primary" id="new">＋ New run</button>
+      </div>
+      <p role="status" id="notice"></p>
+      <section class="metrics">
+        <article>
+          <label>Total runs</label><b id="total">—</b
+          ><small id="cache">Cached responses</small>
+        </article>
+        <article>
+          <label>Success rate</label><b id="rate">—</b
+          ><small id="completed">Terminal runs</small>
+        </article>
+        <article>
+          <label>P95 duration</label><b id="latency">—</b
+          ><small>Uncached successes</small>
+        </article>
+        <article>
+          <label>Workers online</label><b id="workers">—</b
+          ><small id="queue">Outstanding runs</small>
+        </article>
+      </section>
+      <section class="panel">
+        <div class="bar">
+          <h2>Run volume</h2>
+          <select id="hours" aria-label="Time window">
+            <option value="1">Last hour</option>
+            <option value="24">Last 24 hours</option>
+            <option value="168">Last 7 days</option>
+          </select>
+        </div>
+        <div class="legend">
+          <span>Submitted</span><span>Failed</span><small id="updated"></small>
+        </div>
+        <svg
+          id="chart"
+          role="img"
+          aria-label="Run volume by submission time"
+        ></svg>
+      </section>
+      <section class="panel history">
+        <div class="bar">
+          <h2>Recent runs</h2>
+          <button id="refresh">↻ Refresh</button>
+        </div>
+        <div id="locked">
+          Connect with your API key to inspect incident details.
+          <button id="unlock">Connect →</button>
+        </div>
+        <div id="history" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th>Incident</th>
+                <th>Status</th>
+                <th>Attempts</th>
+                <th>Duration</th>
+                <th>Submitted</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <dialog id="modal">
+      <div class="bar">
+        <h2 id="title"></h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <form id="login">
+        <label for="key">API key</label
+        ><input id="key" required type="password" autocomplete="off" /><small
+          >Stored in memory until you reload or disconnect.</small
+        ><button class="primary">Connect</button>
+      </form>
+      <form id="create">
+        <label for="prompt">Describe the incident</label
+        ><textarea
+          required
+          maxlength="4096"
+          rows="5"
+          id="prompt"
+          placeholder="Queue depth doubled after the latest rollout"
+        ></textarea
+        ><small id="engine"></small
+        ><button class="primary">Run triage →</button>
+      </form>
+      <div id="detail"></div>
+      <p role="alert" id="error"></p>
+    </dialog>
+  </body>
+</html>
