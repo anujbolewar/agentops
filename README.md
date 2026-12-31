@@ -104,3 +104,11 @@ kubectl port-forward service/agentops 8181:80
 A ClusterIP service balances API connections across 2–6 pods scaled at 65% CPU. KEDA targets five outstanding runs per worker, bounded at 2–12 workers. Allow sufficient database connections for all replicas. Kubernetes 1.32 and KEDA 2.17.2 schemas were checked offline. Live cluster scaling remains untested.
 
 [Design references and delivery plan](PLAN.md)
+
+## Upstash Redis for server-side TypeScript
+
+[lib/redis.ts](lib/redis.ts) exports a Redis REST client and a fixed-window submission limiter. Supply UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in the untracked .env file or a server-side secret manager. Never expose these to web/app.js. The FastAPI service and Python workers continue to use REDIS_URL through the Redis protocol. REST credentials are separate.
+
+With Node 24.5 or later, run `npm ci`, then `npm run typecheck` and `npm run test:redis` for offline checks. Run `npm run check:redis` to test live access with an isolated, expiring key and a one-request quota.
+
+For a TypeScript server, call `await ratelimit.limit(identifier)` with an opaque, trusted identifier. The default is 600 requests per minute per identifier, configurable with RPM. Return HTTP 429 when success is false and HTTP 503 on a Redis error. This limiter has its own key prefix and does not share counts with the Python API.

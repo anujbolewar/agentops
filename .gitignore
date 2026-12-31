@@ -6,3 +6,4 @@ __pycache__/
 .api.env
 models/
 .model.env
+node_modules/
