@@ -1,5 +1,9 @@
 # AgentOps
 
+**[Try the interactive demo](https://api-production-db4f1e91.up.railway.app/demo)** · [Download the offline walkthrough](https://raw.githubusercontent.com/anujbolewar/agentops/main/web/demo.html)
+
+Try a checkout incident without signing in. Visitors share one fixed example per UTC hour per model configuration. If live inference is unavailable, the page automatically switches to an interactive replay of the worker recovery test. The replay uses the recorded outcome with illustrative timing. Save the HTML file and open it locally for offline presentations.
+
 A distributed runtime for a LangGraph incident-triage agent. Submit an incident, kill the worker mid-run, and watch another worker finish from the last saved step. The default launcher runs Qwen2.5 1.5B Instruct locally through llama.cpp. A fixed playbook is available as an explicit demo fallback.
 
 **Recovery with real inference** · A worker was killed after classification. Its replacement resumed the checkpoint and returned Qwen advice on attempt two. The isolated test took 11.52 seconds including startup. [Test conditions](#measurements)

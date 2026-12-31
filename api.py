@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
 import console
+import demo
 import runtime as rt
 
 
@@ -36,6 +37,7 @@ def auth(key: str = Depends(APIKeyHeader(name="X-API-Key"))):
         raise HTTPException(401, "Invalid key")
 
 
+demo.attach(app)
 app.get("/", include_in_schema=False)(console.index)
 app.mount("/assets", StaticFiles(directory=console.WEB), name="assets")
 app.get("/summary")(console.summary)
@@ -66,6 +68,8 @@ def ready():
 def submit(
     task: Task, idempotency_key: str | None = Header(None, min_length=1, max_length=128)
 ):
+    if idempotency_key and idempotency_key.startswith(demo.PREFIX):
+        raise HTTPException(422, "Reserved idempotency key")
     try:
         count = rt.cache.eval(
             """local n=redis.call('INCR',KEYS[1])

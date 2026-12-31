@@ -36,3 +36,37 @@ with sync_playwright() as pw:
     assert page.locator("#rows button").count() == 0
     assert not errors, errors
     print("Browser checks passed")
+
+    page.goto("http://127.0.0.1:8181/demo")
+    page.route("**/demo/runs", lambda route: route.abort())
+    page.click("#go")
+    page.wait_for_selector("#reason:has-text('unavailable')")
+    page.click("#go")
+    assert page.locator("#go").inner_text() == "Resume replay"
+    page.click("#go")
+    page.wait_for_selector("#status:has-text('Recovered on attempt two')")
+    page.unroute("**/demo/runs")
+    page.route(
+        "**/demo/runs",
+        lambda route: route.fulfill(json={"id": "example", "shared": True}),
+    )
+    page.route(
+        "**/demo/runs/example",
+        lambda route: route.fulfill(
+            json={
+                "status": "succeeded",
+                "engine": "test",
+                "advice": "Check queue age.",
+                "seconds": 1.2,
+                "finished": "2026-01-01T00:00:00Z",
+            }
+        ),
+    )
+    page.click("#other")
+    page.wait_for_selector("#answer:has-text('Check queue age')")
+    assert page.locator("#badge").inner_text().lower() == "shared result"
+    for width in [360, 1280]:
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.body.scrollWidth<=innerWidth")
+    assert not errors, errors
+    print("Public example, mobile layout and disconnected replay passed")
