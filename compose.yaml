@@ -39,6 +39,11 @@ services:
   api:
     <<: *runtime
     env_file: .api.env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     ports: ["127.0.0.1:8181:8080"]
   worker:
     <<: *runtime

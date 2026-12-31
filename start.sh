@@ -18,8 +18,8 @@ case "${1:-local}" in
     ;;
   *) echo "Usage: sh start.sh [local|remote|demo]" >&2; exit 2;;
 esac
-docker compose up -d --build db redis api worker prometheus grafana
-curl -fsS --retry 30 --retry-delay 2 --retry-connrefused http://127.0.0.1:8181/ready
+docker compose up -d --wait --wait-timeout 120 --build db redis api worker prometheus grafana
+curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 5 http://127.0.0.1:8181/ready
 if [ "${1:-local}" = local ]; then
     docker compose exec -T worker python - <<'PY'
 import time
