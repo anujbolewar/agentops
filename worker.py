@@ -110,7 +110,7 @@ def execute(run):
                         )
                     except RedisError:
                         pass
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - isolate failures of arbitrary graph nodes
         rt.update(
             run, "failed" if run["attempts"] >= 3 else "queued", type(exc).__name__
         )

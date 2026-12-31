@@ -33,7 +33,7 @@ services:
   api:
     <<: *runtime
     env_file: .api.env
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["127.0.0.1:8181:8080"]
   worker:
     <<: *runtime
     command: python worker.py

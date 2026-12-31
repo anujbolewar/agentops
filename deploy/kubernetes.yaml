@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: agentops-api}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: agentops-api}
+  template:
+    metadata:
+      labels: {app: agentops-api}
+    spec:
+      containers:
+        - name: api
+          image: agentops:local
+          envFrom:
+            - secretRef: {name: agentops-runtime}
+          env:
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef: {name: agentops-auth, key: API_KEY}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: agentops}
+spec:
+  selector: {app: agentops-api}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: agentops-worker}
+spec:
+  selector:
+    matchLabels: {app: agentops-worker}
+  template:
+    metadata:
+      labels: {app: agentops-worker}
+    spec:
+      containers:
+        - name: worker
+          image: agentops:local
+          command: ["python", "worker.py"]
+          envFrom:
+            - secretRef: {name: agentops-runtime}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: agentops-api}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: agentops-api}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 65}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: agentops-worker}
+spec:
+  scaleTargetRef: {name: agentops-worker}
+  pollingInterval: 10
+  minReplicaCount: 2
+  maxReplicaCount: 12
+  triggers:
+    - type: postgresql
+      metadata:
+        connectionFromEnv: DATABASE_URL
+        query: "SELECT count(*) FROM runs WHERE status IN ('queued','running')"
+        targetQueryValue: "5"
