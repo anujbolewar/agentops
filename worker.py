@@ -47,15 +47,20 @@ def advise(state):
     hint = playbook[state["category"]]
     if rt.model == "rules":
         return {"advice": hint, "engine": "rules"}
+    # Groq counts reasoning and answer tokens against the same budget.
+    generation = (
+        {"max_completion_tokens": 768, "reasoning_effort": "low"}
+        if rt.model.startswith("openai/gpt-oss-")
+        else {"max_tokens": 160}
+    )
+    key = os.getenv("MODEL_KEY", "").strip()
     response = httpx.post(
         os.environ["MODEL_URL"],
         timeout=45,
-        headers={"Authorization": "Bearer " + os.environ["MODEL_KEY"]}
-        if os.getenv("MODEL_KEY")
-        else {},
+        headers={"Authorization": "Bearer " + key} if key else {},
         json={
             "model": rt.model,
-            "max_tokens": 160,
+            **generation,
             "temperature": 0.1,
             "messages": [
                 {
@@ -68,7 +73,10 @@ def advise(state):
         },
     )
     response.raise_for_status()
-    answer = response.json()["choices"][0]["message"]["content"]
+    choice = response.json()["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise ValueError("Model output truncated")
+    answer = choice["message"]["content"]
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("Empty answer")
     return {"advice": answer.strip(), "engine": rt.model}
@@ -125,6 +133,12 @@ def execute(run):
                         )
                     except RedisError:
                         pass
+    except httpx.HTTPStatusError as exc:
+        # Avoid recording response bodies or request headers in logs or state.
+        code = exc.response.status_code
+        transient = code in (408, 425, 429) or code >= 500
+        retry = transient and run["attempts"] < 3
+        rt.update(run, "queued" if retry else "failed", f"ModelHTTP{code}")
     except Exception as exc:  # noqa: BLE001 - isolate failures of arbitrary graph nodes
         rt.update(
             run, "failed" if run["attempts"] >= 3 else "queued", type(exc).__name__
