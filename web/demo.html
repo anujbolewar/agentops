@@ -618,7 +618,7 @@
       const byId = (id) => document.getElementById(id);
       const put = (id, value) => (byId(id).textContent = value);
       const endpoint =
-        location.pathname === "/demo"
+        location.pathname === "/demo" || location.hostname.endsWith(".netlify.app")
           ? "/demo/runs"
           : "https://api-production-db4f1e91.up.railway.app/demo/runs";
       const liveSteps = [

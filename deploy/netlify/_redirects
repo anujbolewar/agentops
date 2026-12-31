@@ -1,0 +1,2 @@
+/demo/runs      https://api-production-db4f1e91.up.railway.app/demo/runs      200
+/demo/runs/:id  https://api-production-db4f1e91.up.railway.app/demo/runs/:id  200

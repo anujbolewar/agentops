@@ -1,10 +1,16 @@
 # AgentOps
 
-**[Try the interactive demo](https://api-production-db4f1e91.up.railway.app/demo)** · [Download the offline walkthrough](https://raw.githubusercontent.com/anujbolewar/agentops/main/web/demo.html)
+**[Try the interactive demo on Netlify](https://agentops-anuj.netlify.app/)** · [Live dashboard](https://api-production-db4f1e91.up.railway.app/) · [API docs](https://api-production-db4f1e91.up.railway.app/docs) · [CI results](https://github.com/anujbolewar/agentops/actions/workflows/verify.yml)
 
-Try a checkout incident without signing in. Visitors share one fixed example per UTC hour per model configuration. If live inference is unavailable, the page automatically switches to an interactive replay of the worker recovery test. The replay uses the recorded outcome with illustrative timing. Save the HTML file and open it locally for offline presentations.
+AgentOps saves progress while an AI agent investigates an incident. If a worker crashes, another can resume the job from its last checkpoint.
 
-A distributed runtime for a LangGraph incident-triage agent. Submit an incident, kill the worker mid-run, and watch another worker finish from the last saved step. The default launcher runs Qwen2.5 1.5B Instruct locally through llama.cpp. A fixed playbook is available as an explicit demo fallback.
+### A one-minute tour
+
+1. Select **Run live example** to see how the agent investigates a checkout timeout. No sign-in is required. Visitors share one result per UTC hour per model configuration.
+2. Select **Watch recovery** to see a worker fail and a replacement finish the job. The replay uses a measured test outcome with illustrative timing. It starts automatically if the live request fails.
+3. Open the dashboard to see worker health, latency and throughput. Private history and custom prompts require an API key.
+
+**Presentation backups** · [Independent walkthrough](https://agentops-by-anuj.sincerefern65.chatgpt.site/) · [Railway demo](https://api-production-db4f1e91.up.railway.app/demo) · [Offline HTML](https://github.com/anujbolewar/agentops/raw/refs/heads/main/web/demo.html) (save and open locally)
 
 **Recovery with real inference** · A worker was killed after classification. Its replacement resumed the checkpoint and returned Qwen advice on attempt two. The isolated test took 11.52 seconds including startup. [Test conditions](#measurements)
 
@@ -22,6 +28,24 @@ flowchart LR
   W1 & W2 --> L[Inference server]
   G[Grafana] --> M[Prometheus] --> A
 ```
+
+## Hosted demo
+
+Netlify serves the interactive walkthrough. Its two [proxy rules](deploy/netlify/_redirects) forward the fixed public example and its status to FastAPI on Railway. The API and worker use Neon PostgreSQL, Upstash Redis and Groq inference. No production credentials belong in the static build.
+
+To rebuild the public site, run `sh scripts/build-demo.sh` in a clean checkout. [netlify.toml](netlify.toml) publishes only `dist/`. The current deployment was published manually. Future repository pushes require a new Netlify deploy unless continuous deployment is enabled.
+
+## Where each technology fits
+
+| Technology | What it does | Where to look |
+| --- | --- | --- |
+| FastAPI | Accepts jobs, returns status and exposes metrics on Railway. The public example has its own restricted routes. | [API](api.py) · [Public demo](demo.py) |
+| LangGraph | The Railway worker classifies the incident and generates advice. A saved category lets a replacement worker skip classification. | [Graph](worker.py#L85-L93) · [Execution](worker.py#L121-L135) |
+| PostgreSQL (Neon) | Holds the durable queue, worker leases and checkpoints. Workers use `FOR UPDATE SKIP LOCKED` to claim different jobs concurrently. | [Storage and job claims](runtime.py) |
+| Redis (Upstash) | Enforces the authenticated submission quota and caches successful results for five minutes. The public demo shares results separately by hour. | [Quota and lookup](api.py#L67-L84) · [Cache write](worker.py#L129-L135) |
+| Docker | Packages the Python application. Compose starts the API, workers, databases and monitoring locally. | [Image](Dockerfile) · [Services](compose.yaml) |
+| Kubernetes | Defines API load balancing, CPU autoscaling and queue-based worker scaling for a separate cluster. The public deployment runs on Railway. | [Cluster manifest](deploy/kubernetes.yaml) |
+| Grafana | The local dashboard reads Prometheus metrics for worker health, retries, cache hits, p95 duration and run states. | [Dashboard](monitoring/boards/runtime.json) · [Scrape config](monitoring/prometheus.yml) |
 
 ## Run locally
 
